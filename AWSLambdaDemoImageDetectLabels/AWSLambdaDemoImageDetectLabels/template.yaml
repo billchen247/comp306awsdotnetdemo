@@ -1,0 +1,106 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: S3 image recognition pipeline with Lambda, Rekognition, and DynamoDB
+
+Parameters:
+  ImageBucketName:
+    Type: String
+    Default: image-analysis-demo-bucket
+
+Globals:
+  Function:
+    Runtime: dotnet8
+    Timeout: 60
+    MemorySize: 512
+
+Resources:
+  ImageAnalysisTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: ImageAnalysis
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: imageId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: imageId
+          KeyType: HASH
+
+  ImageBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: image-analysis-demo-bucket
+
+  ImageRecognitionFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./
+      Handler: AWSLambdaDemoImageDetectLabels::AWSLambdaDemoImageDetectLabels.Function::FunctionHandler
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - logs:CreateLogGroup
+                - logs:CreateLogStream
+                - logs:PutLogEvents
+              Resource: arn:aws:logs:*:*:*
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:GetObjectTagging
+                - s3:PutObjectTagging
+                - s3:PutObject
+              Resource:
+                - Fn::Sub: arn:aws:s3:::${ImageBucketName}/uploads/*
+                - Fn::Sub: arn:aws:s3:::${ImageBucketName}/analysis/*
+            - Effect: Allow
+              Action:
+                - s3:GetObjectMetadata
+              Resource:
+                Fn::Sub: arn:aws:s3:::${ImageBucketName}/uploads/*
+            - Effect: Allow
+              Action:
+                - rekognition:DetectLabels
+                - rekognition:DetectFaces
+              Resource: '*'
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource:
+                Fn::GetAtt:
+                  - ImageAnalysisTable
+                  - Arn
+      Environment:
+        Variables:
+          DYNAMODB_TABLE_NAME:
+            Ref: ImageAnalysisTable
+          REKOGNITION_MAX_LABELS: '10'
+          REKOGNITION_MIN_CONFIDENCE: '80'
+          S3_UPLOAD_PREFIX: uploads/
+          S3_ANALYSIS_PREFIX: analysis/
+      Events:
+        S3UploadEvent:
+          Type: S3
+          Properties:
+            Bucket:
+              Ref: ImageBucket
+            Events:
+              - s3:ObjectCreated:*
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: uploads/
+
+Outputs:
+  FunctionName:
+    Value:
+      Ref: ImageRecognitionFunction
+  BucketName:
+    Value:
+      Ref: ImageBucket
+  TableName:
+    Value:
+      Ref: ImageAnalysisTable
