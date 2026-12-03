@@ -43,6 +43,48 @@ flowchart TD
   FAIL --> ENDFAIL[Fail]
 ```
 
+## Manual Step Functions execution input
+
+To manually start `ImageProcessingStateMachine-x4l4cKEwvLYE`, use this JSON shape:
+
+```json
+{
+  "Bucket": "your-input-bucket-name",
+  "ObjectKey": "uploads/your-image.jpg",
+  "ETag": "optional-etag-value",
+  "ObjectSize": 123456,
+  "ExecutionId": "unique-id-per-run"
+}
+```
+
+Minimum required in practice:
+
+- `Bucket`
+- `ObjectKey` (must match `S3_UPLOAD_PREFIX`, typically `uploads/`, and be `.jpg`, `.jpeg`, or `.png`)
+- `ExecutionId` (use a unique value, e.g., UUID without dashes)
+
+Example input (minimum):
+
+```json
+{
+  "Bucket": "comp306-image-input",
+  "ObjectKey": "uploads/cat1.jpg",
+  "ExecutionId": "9f1d4f4a8f8045a1b8c2d0b72c7d9e11"
+}
+```
+
+Example input (full payload):
+
+```json
+{
+  "Bucket": "comp306-image-input",
+  "ObjectKey": "uploads/cat1.jpg",
+  "ETag": "9b2cf535f27731c974343645a3985328",
+  "ObjectSize": 245761,
+  "ExecutionId": "9f1d4f4a8f8045a1b8c2d0b72c7d9e11"
+}
+```
+
 ## Lambda responsibilities
 
 1. `StartWorkflowFunction`: receives S3 event, decodes key once, starts state-machine execution.

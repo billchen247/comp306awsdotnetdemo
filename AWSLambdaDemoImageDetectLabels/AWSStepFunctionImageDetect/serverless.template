@@ -143,6 +143,15 @@
                   "rekognition:DetectLabels"
                 ],
                 "Resource": "*"
+              },
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "s3:GetObject"
+                ],
+                "Resource": {
+                  "Fn::Sub": "arn:aws:s3:::${InputBucketName}/*"
+                }
               }
             ]
           }
@@ -163,6 +172,15 @@
                   "rekognition:DetectFaces"
                 ],
                 "Resource": "*"
+              },
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "s3:GetObject"
+                ],
+                "Resource": {
+                  "Fn::Sub": "arn:aws:s3:::${InputBucketName}/*"
+                }
               }
             ]
           }

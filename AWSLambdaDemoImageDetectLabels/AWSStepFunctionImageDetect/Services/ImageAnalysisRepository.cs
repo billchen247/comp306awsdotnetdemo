@@ -110,27 +110,62 @@ public sealed class ImageAnalysisRepository(IAmazonDynamoDB dynamoDbClient, AppC
     {
         var now = DateTime.UtcNow.ToString("O");
 
+        var updateParts = new List<string>
+        {
+            "#status = :completed",
+            "analyzedAt = :analyzedAt",
+            "faceCount = :faceCount"
+        };
+
+        var removeParts = new List<string> { "errorMessage" };
+
+        var expressionAttributeValues = new Dictionary<string, AttributeValue>
+        {
+            [":completed"] = new AttributeValue { S = ProcessingStatuses.Completed },
+            [":processing"] = new AttributeValue { S = ProcessingStatuses.Processing },
+            [":owner"] = new AttributeValue { S = state.ProcessingOwner ?? state.ExecutionId },
+            [":analyzedAt"] = new AttributeValue { S = now },
+            [":faceCount"] = new AttributeValue { N = state.Faces.Count.ToString() }
+        };
+
+        if (state.Labels.Count > 0)
+        {
+            updateParts.Add("labels = :labels");
+            expressionAttributeValues[":labels"] = BuildLabelsAttribute(state.Labels);
+        }
+        else
+        {
+            removeParts.Add("labels");
+        }
+
+        if (state.Faces.Count > 0)
+        {
+            updateParts.Add("faces = :faces");
+            expressionAttributeValues[":faces"] = BuildFacesAttribute(state.Faces);
+        }
+        else
+        {
+            removeParts.Add("faces");
+        }
+
+        var updateExpression = $"SET {string.Join(", ", updateParts)}";
+        if (removeParts.Count > 0)
+        {
+            updateExpression += $" REMOVE {string.Join(", ", removeParts)}";
+        }
+
         await dynamoDbClient.UpdateItemAsync(new UpdateItemRequest
         {
             TableName = config.DynamoDbTableName,
             Key = new Dictionary<string, AttributeValue> { ["imageId"] = new AttributeValue { S = state.ImageId } },
-            UpdateExpression = "SET #status = :completed, analyzedAt = :analyzedAt, labels = :labels, faces = :faces, faceCount = :faceCount REMOVE errorMessage",
+            UpdateExpression = updateExpression,
             ConditionExpression = "#status = :processing AND #owner = :owner",
             ExpressionAttributeNames = new Dictionary<string, string>
             {
                 ["#status"] = "status",
                 ["#owner"] = "processingOwner"
             },
-            ExpressionAttributeValues = new Dictionary<string, AttributeValue>
-            {
-                [":completed"] = new AttributeValue { S = ProcessingStatuses.Completed },
-                [":processing"] = new AttributeValue { S = ProcessingStatuses.Processing },
-                [":owner"] = new AttributeValue { S = state.ProcessingOwner ?? state.ExecutionId },
-                [":analyzedAt"] = new AttributeValue { S = now },
-                [":labels"] = BuildLabelsAttribute(state.Labels),
-                [":faces"] = BuildFacesAttribute(state.Faces),
-                [":faceCount"] = new AttributeValue { N = state.Faces.Count.ToString() }
-            }
+            ExpressionAttributeValues = expressionAttributeValues
         }, cancellationToken);
     }
 
