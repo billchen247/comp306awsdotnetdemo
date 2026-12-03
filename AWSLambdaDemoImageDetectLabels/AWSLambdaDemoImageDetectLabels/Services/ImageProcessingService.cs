@@ -15,57 +15,84 @@ public sealed class ImageProcessingService(
     public async Task ProcessAsync(ImageProcessingRequest request, CancellationToken cancellationToken)
     {
         var imageId = GenerateImageId(request.Bucket, request.ObjectKey);
-        var existing = await repository.GetAsync(imageId, cancellationToken);
+        var stage = "start";
+        ImageAnalysisRecord? record = null;
 
-        if (existing is not null
-            && existing.Status == ProcessingStatuses.Completed
-            && string.Equals(existing.ETag, request.ETag, StringComparison.Ordinal))
-        {
-            log($"Skipping duplicate completed event for imageId={imageId}");
-            return;
-        }
-
-        var contentType = await s3TaggingService.GetContentTypeAsync(request.Bucket, request.ObjectKey, cancellationToken);
-
-        var record = new ImageAnalysisRecord
-        {
-            ImageId = imageId,
-            Bucket = request.Bucket,
-            ObjectKey = request.ObjectKey,
-            FileName = S3ObjectKeyHelper.GetFileName(request.ObjectKey),
-            ContentType = contentType,
-            CreatedAt = existing?.CreatedAt ?? DateTime.UtcNow.ToString("O"),
-            ETag = request.ETag,
-            ObjectSize = request.ObjectSize
-        };
-
-        await repository.UpsertProcessingAsync(record, cancellationToken);
+        log($"[Trace] ProcessAsync started for imageId={imageId}, bucket={request.Bucket}, key={request.ObjectKey}");
 
         try
         {
+            stage = "repository-get-existing";
+            log($"[Trace] Loading existing record for imageId={imageId}");
+            var existing = await repository.GetAsync(imageId, cancellationToken);
+            log($"[Trace] Existing record lookup completed for imageId={imageId}. Found={(existing is not null)}");
+
+            if (existing is not null
+                && existing.Status == ProcessingStatuses.Completed
+                && string.Equals(existing.ETag, request.ETag, StringComparison.Ordinal))
+            {
+                log($"Skipping duplicate completed event for imageId={imageId}");
+                return;
+            }
+
+            stage = "s3-get-content-type";
+            log($"[Trace] Resolving content type for key={request.ObjectKey}");
+            var contentType = await s3TaggingService.GetContentTypeAsync(request.Bucket, request.ObjectKey, cancellationToken);
+            log($"[Trace] Content type resolved for key={request.ObjectKey}: {contentType}");
+
+            record = new ImageAnalysisRecord
+            {
+                ImageId = imageId,
+                Bucket = request.Bucket,
+                ObjectKey = request.ObjectKey,
+                FileName = S3ObjectKeyHelper.GetFileName(request.ObjectKey),
+                ContentType = contentType,
+                CreatedAt = existing?.CreatedAt ?? DateTime.UtcNow.ToString("O"),
+                ETag = request.ETag,
+                ObjectSize = request.ObjectSize
+            };
+
+            stage = "repository-upsert-processing";
+            log($"[Trace] Writing processing status to repository for imageId={imageId}");
+            await repository.UpsertProcessingAsync(record, cancellationToken);
+            log($"[Trace] Processing status persisted for imageId={imageId}");
+
+            stage = "rekognition-analyze";
+            log($"[Trace] Starting Rekognition analysis for imageId={imageId}");
             var analysis = await imageAnalyzer.AnalyzeAsync(request.Bucket, request.ObjectKey, cancellationToken);
+            log($"[Trace] Rekognition analysis completed for imageId={imageId}. labels={analysis.Labels.Count}, faces={analysis.FaceCount}");
+
             record.Labels = analysis.Labels;
             record.Faces = analysis.Faces;
             record.FaceCount = analysis.FaceCount;
 
+            stage = "s3-update-tags";
+            log($"[Trace] Updating S3 analysis tags for imageId={imageId}");
             await s3TaggingService.UpdateAnalysisTagsAsync(request.Bucket, request.ObjectKey, analysis, cancellationToken);
+            log($"[Trace] S3 analysis tags updated for imageId={imageId}");
+
+            stage = "repository-upsert-completed";
+            log($"[Trace] Writing completed status to repository for imageId={imageId}");
             await repository.UpsertCompletedAsync(record, cancellationToken);
+            log($"[Trace] Completed status persisted for imageId={imageId}");
+
+            stage = "output-write";
+            log($"[Trace] Writing analysis output for imageId={imageId}");
             await outputWriter.WriteAsync(record, cancellationToken);
+            log($"[Trace] Analysis output written for imageId={imageId}");
+
+            log($"[Trace] ProcessAsync finished successfully for imageId={imageId}");
+        }
+        catch (OperationCanceledException ex)
+        {
+            log($"Processing cancelled for imageId={imageId}, key={request.ObjectKey}, stage={stage}: {ex.Message}");
+            await TryUpsertFailedAsync(record, imageId, request.ObjectKey, BuildSafeErrorMessage(ex), cancellationToken);
+            throw;
         }
         catch (Exception ex)
         {
-            log($"Processing failed for imageId={imageId}, key={request.ObjectKey}: {ex.Message}");
-            record.ErrorMessage = BuildSafeErrorMessage(ex);
-
-            try
-            {
-                await repository.UpsertFailedAsync(record, cancellationToken);
-            }
-            catch (Exception updateException)
-            {
-                log($"Failed to update failure status for imageId={imageId}: {updateException.Message}");
-            }
-
+            log($"Processing failed for imageId={imageId}, key={request.ObjectKey}, stage={stage}: {ex}");
+            await TryUpsertFailedAsync(record, imageId, request.ObjectKey, BuildSafeErrorMessage(ex), cancellationToken);
             throw;
         }
     }
@@ -75,6 +102,33 @@ public sealed class ImageProcessingService(
         var input = $"{bucket}:{key}";
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(input));
         return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private async Task TryUpsertFailedAsync(
+        ImageAnalysisRecord? record,
+        string imageId,
+        string objectKey,
+        string errorMessage,
+        CancellationToken cancellationToken)
+    {
+        if (record is null)
+        {
+            log($"[Trace] Failure occurred before record initialization for imageId={imageId}, key={objectKey}. Skipping failed-status upsert.");
+            return;
+        }
+
+        record.ErrorMessage = errorMessage;
+
+        try
+        {
+            log($"[Trace] Writing failed status to repository for imageId={imageId}");
+            await repository.UpsertFailedAsync(record, cancellationToken);
+            log($"[Trace] Failed status persisted for imageId={imageId}");
+        }
+        catch (Exception updateException)
+        {
+            log($"Failed to update failure status for imageId={imageId}: {updateException}");
+        }
     }
 
     private static string BuildSafeErrorMessage(Exception exception)

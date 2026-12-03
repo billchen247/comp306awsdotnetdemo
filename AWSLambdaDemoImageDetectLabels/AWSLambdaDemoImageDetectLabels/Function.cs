@@ -47,6 +47,10 @@ public class Function
             return;
         }
 
+        using var invocationCts = CreateInvocationCancellationTokenSource(context);
+
+        context.Logger.LogInformation($"Received {s3Event.Records.Count} S3 record(s).");
+
         foreach (var record in s3Event.Records)
         {
             var bucket = record.S3?.Bucket?.Name ?? string.Empty;
@@ -73,13 +77,44 @@ public class Function
                 continue;
             }
 
-            await _processingService.ProcessAsync(new ImageProcessingRequest
+            var request = new ImageProcessingRequest
             {
                 Bucket = bucket,
                 ObjectKey = key,
                 ETag = record.S3?.Object?.ETag,
                 ObjectSize = record.S3?.Object?.Size
-            }, CancellationToken.None);
+            };
+
+            context.Logger.LogInformation($"Starting processing pipeline for key={key}, eTag={request.ETag ?? "<null>"}, size={request.ObjectSize?.ToString() ?? "<null>"}");
+
+            try
+            {
+                await _processingService.ProcessAsync(request, invocationCts.Token);
+                context.Logger.LogInformation($"Completed processing pipeline for key={key}");
+            }
+            catch (OperationCanceledException ex) when (invocationCts.IsCancellationRequested)
+            {
+                context.Logger.LogError($"Processing pipeline canceled due to remaining-time budget for key={key}. RemainingTime={context.RemainingTime}. Exception={ex}");
+                throw;
+            }
+            catch (Exception ex)
+            {
+                context.Logger.LogError($"Processing pipeline failed for key={key}. Exception={ex}");
+                throw;
+            }
         }
+    }
+
+    private static CancellationTokenSource CreateInvocationCancellationTokenSource(ILambdaContext context)
+    {
+        var safetyBuffer = TimeSpan.FromSeconds(2);
+        var remaining = context.RemainingTime;
+
+        if (remaining <= safetyBuffer)
+        {
+            return new CancellationTokenSource(TimeSpan.FromMilliseconds(1));
+        }
+
+        return new CancellationTokenSource(remaining - safetyBuffer);
     }
 }

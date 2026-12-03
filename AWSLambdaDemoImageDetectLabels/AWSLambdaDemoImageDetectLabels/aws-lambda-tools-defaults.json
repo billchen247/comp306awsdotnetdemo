@@ -12,5 +12,15 @@
   "function-runtime": "dotnet8",
   "function-memory-size": 512,
   "function-timeout": 30,
-  "function-handler": "AWSLambdaDemoImageDetectLabels::AWSLambdaDemoImageDetectLabels.Function::FunctionHandler"
+  "function-handler": "AWSLambdaDemoImageDetectLabels::AWSLambdaDemoImageDetectLabels.Function::FunctionHandler",
+  "framework": "net8.0",
+  "function-name": "week12demoimage",
+  "package-type": "Zip",
+  "function-role": "arn:aws:iam::562263828493:role/service-role/Lab4ImageRekognition-role-q5vz0ar9",
+  "function-subnets": "",
+  "function-security-groups": "",
+  "tracing-mode": "PassThrough",
+  "environment-variables": "",
+  "image-tag": "",
+  "function-description": ""
 }

@@ -61,8 +61,12 @@ public sealed class ImageAnalysisRepository(IAmazonDynamoDB dynamoDbClient, AppC
             ["fileName"] = new AttributeValue { S = record.FileName },
             ["status"] = new AttributeValue { S = record.Status },
             ["faceCount"] = new AttributeValue { N = record.FaceCount.ToString() },
-            ["createdAt"] = new AttributeValue { S = record.CreatedAt },
-            ["labels"] = new AttributeValue
+            ["createdAt"] = new AttributeValue { S = record.CreatedAt }
+        };
+
+        if (record.Labels is { Count: > 0 })
+        {
+            item["labels"] = new AttributeValue
             {
                 L = record.Labels.Select(label => new AttributeValue
                 {
@@ -72,8 +76,12 @@ public sealed class ImageAnalysisRepository(IAmazonDynamoDB dynamoDbClient, AppC
                         ["confidence"] = new AttributeValue { N = label.Confidence.ToString(System.Globalization.CultureInfo.InvariantCulture) }
                     }
                 }).ToList()
-            },
-            ["faces"] = new AttributeValue
+            };
+        }
+
+        if (record.Faces is { Count: > 0 })
+        {
+            item["faces"] = new AttributeValue
             {
                 L = record.Faces.Select(face => new AttributeValue
                 {
@@ -92,8 +100,8 @@ public sealed class ImageAnalysisRepository(IAmazonDynamoDB dynamoDbClient, AppC
                         }
                     }
                 }).ToList()
-            }
-        };
+            };
+        }
 
         if (!string.IsNullOrWhiteSpace(record.ContentType))
         {
