@@ -67,7 +67,8 @@ public class StartWorkflowFunction
                 ExecutionId = Guid.NewGuid().ToString("N")
             };
 
-            var executionName = S3ObjectKeyHelper.BuildExecutionName(bucket, decodedKey, startRequest.ETag);
+            var sequencer = record.S3?.Object?.Sequencer;
+            var executionName = S3ObjectKeyHelper.BuildExecutionName(bucket, decodedKey, $"{startRequest.ETag}:{sequencer}");
             var input = JsonSerializer.Serialize(startRequest);
 
             try
