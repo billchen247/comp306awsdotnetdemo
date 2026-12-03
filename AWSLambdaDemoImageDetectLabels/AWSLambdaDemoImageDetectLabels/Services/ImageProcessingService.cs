@@ -44,7 +44,7 @@ public sealed class ImageProcessingService(
             record.ImageId = imageId;
             record.Bucket = request.Bucket;
             record.ObjectKey = request.ObjectKey;
-            record.FileName = S3ObjectKeyHelper.GetFileName(request.ObjectKey);
+            record.FileName = "at s3: " + S3ObjectKeyHelper.GetFileName(request.ObjectKey);
             record.ContentType = contentType;
             record.CreatedAt = string.IsNullOrWhiteSpace(record.CreatedAt) ? DateTime.UtcNow.ToString("O") : record.CreatedAt;
             record.ETag = request.ETag;

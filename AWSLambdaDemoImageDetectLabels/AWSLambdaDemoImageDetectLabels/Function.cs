@@ -49,7 +49,7 @@ public class Function
 
         using var invocationCts = CreateInvocationCancellationTokenSource(context);
 
-        context.Logger.LogInformation($"Received {s3Event.Records.Count} S3 record(s).");
+        context.Logger.LogInformation($"2026-12-03 live demo update Received {s3Event.Records.Count} S3 record(s).");
 
         foreach (var record in s3Event.Records)
         {

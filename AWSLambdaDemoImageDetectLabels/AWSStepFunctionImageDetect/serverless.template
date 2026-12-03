@@ -1,0 +1,651 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Transform": "AWS::Serverless-2016-10-31",
+  "Description": "AWS Step Functions image processing demo with focused Lambda tasks.",
+  "Globals": {
+    "Function": {
+      "Runtime": "dotnet8",
+      "CodeUri": ".",
+      "MemorySize": 512,
+      "Timeout": 30,
+      "Architectures": [
+        "x86_64"
+      ],
+      "Environment": {
+        "Variables": {
+          "AWS_REGION": {
+            "Ref": "AWS::Region"
+          },
+          "INPUT_BUCKET_NAME": {
+            "Ref": "InputBucketName"
+          },
+          "DYNAMODB_TABLE_NAME": {
+            "Ref": "DynamoDbTableName"
+          },
+          "MAX_LABELS": "10",
+          "LABEL_CONFIDENCE_THRESHOLD": "80",
+          "FACE_CONFIDENCE_THRESHOLD": "0",
+          "S3_UPLOAD_PREFIX": "uploads/",
+          "PROCESSING_LEASE_SECONDS": "300"
+        }
+      }
+    }
+  },
+  "Parameters": {
+    "InputBucketName": {
+      "Type": "String"
+    },
+    "DynamoDbTableName": {
+      "Type": "String",
+      "Default": "ImageAnalysis"
+    }
+  },
+  "Resources": {
+    "StartWorkflowFunction": {
+      "Type": "AWS::Serverless::Function",
+      "Properties": {
+        "Handler": "AWSStepFunctionImageDetect::AWSStepFunctionImageDetect.StartWorkflowFunction::FunctionHandler",
+        "Environment": {
+          "Variables": {
+            "STATE_MACHINE_ARN": {
+              "Ref": "ImageProcessingStateMachine"
+            }
+          }
+        },
+        "Policies": [
+          "AWSLambdaBasicExecutionRole",
+          {
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "states:StartExecution"
+                ],
+                "Resource": {
+                  "Ref": "ImageProcessingStateMachine"
+                }
+              }
+            ]
+          }
+        ],
+        "Events": {
+          "S3UploadCreated": {
+            "Type": "S3",
+            "Properties": {
+              "Bucket": {
+                "Ref": "InputBucket"
+              },
+              "Events": "s3:ObjectCreated:*",
+              "Filter": {
+                "S3Key": {
+                  "Rules": [
+                    {
+                      "Name": "prefix",
+                      "Value": "uploads/"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ValidateImageFunction": {
+      "Type": "AWS::Serverless::Function",
+      "Properties": {
+        "Handler": "AWSStepFunctionImageDetect::AWSStepFunctionImageDetect.ValidateImageFunction::FunctionHandler",
+        "Policies": [
+          "AWSLambdaBasicExecutionRole"
+        ]
+      }
+    },
+    "ProcessImageClaimFunction": {
+      "Type": "AWS::Serverless::Function",
+      "Properties": {
+        "Handler": "AWSStepFunctionImageDetect::AWSStepFunctionImageDetect.ProcessImageClaimFunction::FunctionHandler",
+        "Policies": [
+          "AWSLambdaBasicExecutionRole",
+          {
+            "DynamoDBCrudPolicy": {
+              "TableName": {
+                "Ref": "DynamoDbTableName"
+              }
+            }
+          },
+          {
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "s3:GetObjectTagging",
+                  "s3:PutObjectTagging",
+                  "s3:GetObject",
+                  "s3:HeadObject"
+                ],
+                "Resource": {
+                  "Fn::Sub": "arn:aws:s3:::${InputBucketName}/*"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "DetectLabelsFunction": {
+      "Type": "AWS::Serverless::Function",
+      "Properties": {
+        "Handler": "AWSStepFunctionImageDetect::AWSStepFunctionImageDetect.DetectLabelsFunction::FunctionHandler",
+        "Policies": [
+          "AWSLambdaBasicExecutionRole",
+          {
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "rekognition:DetectLabels"
+                ],
+                "Resource": "*"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "DetectFacesFunction": {
+      "Type": "AWS::Serverless::Function",
+      "Properties": {
+        "Handler": "AWSStepFunctionImageDetect::AWSStepFunctionImageDetect.DetectFacesFunction::FunctionHandler",
+        "Policies": [
+          "AWSLambdaBasicExecutionRole",
+          {
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "rekognition:DetectFaces"
+                ],
+                "Resource": "*"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "MergeResultsFunction": {
+      "Type": "AWS::Serverless::Function",
+      "Properties": {
+        "Handler": "AWSStepFunctionImageDetect::AWSStepFunctionImageDetect.MergeResultsFunction::FunctionHandler",
+        "Policies": [
+          "AWSLambdaBasicExecutionRole"
+        ]
+      }
+    },
+    "UpdateS3TagsFunction": {
+      "Type": "AWS::Serverless::Function",
+      "Properties": {
+        "Handler": "AWSStepFunctionImageDetect::AWSStepFunctionImageDetect.UpdateS3TagsFunction::FunctionHandler",
+        "Policies": [
+          "AWSLambdaBasicExecutionRole",
+          {
+            "Statement": [
+              {
+                "Effect": "Allow",
+                "Action": [
+                  "s3:GetObjectTagging",
+                  "s3:PutObjectTagging"
+                ],
+                "Resource": {
+                  "Fn::Sub": "arn:aws:s3:::${InputBucketName}/*"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "SaveCompletedFunction": {
+      "Type": "AWS::Serverless::Function",
+      "Properties": {
+        "Handler": "AWSStepFunctionImageDetect::AWSStepFunctionImageDetect.SaveCompletedFunction::FunctionHandler",
+        "Policies": [
+          "AWSLambdaBasicExecutionRole",
+          {
+            "DynamoDBCrudPolicy": {
+              "TableName": {
+                "Ref": "DynamoDbTableName"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "SaveFailedFunction": {
+      "Type": "AWS::Serverless::Function",
+      "Properties": {
+        "Handler": "AWSStepFunctionImageDetect::AWSStepFunctionImageDetect.SaveFailedFunction::FunctionHandler",
+        "Policies": [
+          "AWSLambdaBasicExecutionRole",
+          {
+            "DynamoDBCrudPolicy": {
+              "TableName": {
+                "Ref": "DynamoDbTableName"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "ImageProcessingStateMachine": {
+      "Type": "AWS::Serverless::StateMachine",
+      "Properties": {
+        "Type": "STANDARD",
+        "Definition": {
+          "Comment": "Image processing state machine with parallel Rekognition and failure persistence",
+          "StartAt": "ValidateImage",
+          "States": {
+            "ValidateImage": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${ValidateImageLambdaArn}",
+                "Payload.$": "$"
+              },
+              "ResultSelector": {
+                "workflow.$": "$.Payload"
+              },
+              "ResultPath": "$",
+              "Next": "SkipAfterValidation?",
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "ResultPath": "$.failure",
+                  "Next": "SaveFailed"
+                }
+              ]
+            },
+            "SkipAfterValidation?": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.workflow.ShouldSkip",
+                  "BooleanEquals": true,
+                  "Next": "Skipped"
+                }
+              ],
+              "Default": "ProcessImageClaim"
+            },
+            "ProcessImageClaim": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${ProcessImageClaimLambdaArn}",
+                "Payload.$": "$.workflow"
+              },
+              "ResultSelector": {
+                "workflow.$": "$.Payload"
+              },
+              "ResultPath": "$",
+              "Next": "SkipAfterClaim?",
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "ResultPath": "$.failure",
+                  "Next": "SaveFailed"
+                }
+              ]
+            },
+            "SkipAfterClaim?": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.workflow.ShouldSkip",
+                  "BooleanEquals": true,
+                  "Next": "Skipped"
+                }
+              ],
+              "Default": "AnalyzeInParallel"
+            },
+            "AnalyzeInParallel": {
+              "Type": "Parallel",
+              "Branches": [
+                {
+                  "StartAt": "DetectLabels",
+                  "States": {
+                    "DetectLabels": {
+                      "Type": "Task",
+                      "Resource": "arn:aws:states:::lambda:invoke",
+                      "Parameters": {
+                        "FunctionName": "${DetectLabelsLambdaArn}",
+                        "Payload.$": "$.workflow"
+                      },
+                      "ResultSelector": {
+                        "Context.$": "$.Payload.Context",
+                        "Labels.$": "$.Payload.Labels",
+                        "Faces.$": "$.Payload.Faces"
+                      },
+                      "End": true,
+                      "Retry": [
+                        {
+                          "ErrorEquals": [
+                            "Lambda.ServiceException",
+                            "Lambda.AWSLambdaException",
+                            "Lambda.SdkClientException",
+                            "States.TaskFailed"
+                          ],
+                          "IntervalSeconds": 2,
+                          "BackoffRate": 2.0,
+                          "MaxAttempts": 3
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "StartAt": "DetectFaces",
+                  "States": {
+                    "DetectFaces": {
+                      "Type": "Task",
+                      "Resource": "arn:aws:states:::lambda:invoke",
+                      "Parameters": {
+                        "FunctionName": "${DetectFacesLambdaArn}",
+                        "Payload.$": "$.workflow"
+                      },
+                      "ResultSelector": {
+                        "Context.$": "$.Payload.Context",
+                        "Labels.$": "$.Payload.Labels",
+                        "Faces.$": "$.Payload.Faces"
+                      },
+                      "End": true,
+                      "Retry": [
+                        {
+                          "ErrorEquals": [
+                            "Lambda.ServiceException",
+                            "Lambda.AWSLambdaException",
+                            "Lambda.SdkClientException",
+                            "States.TaskFailed"
+                          ],
+                          "IntervalSeconds": 2,
+                          "BackoffRate": 2.0,
+                          "MaxAttempts": 3
+                        }
+                      ]
+                    }
+                  }
+                }
+              ],
+              "ResultPath": "$.parallelOutput",
+              "Next": "MergeResults",
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "ResultPath": "$.failure",
+                  "Next": "SaveFailed"
+                }
+              ]
+            },
+            "MergeResults": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${MergeResultsLambdaArn}",
+                "Payload.$": "$.parallelOutput"
+              },
+              "ResultSelector": {
+                "workflow.$": "$.Payload"
+              },
+              "ResultPath": "$",
+              "Next": "UpdateS3Tags",
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "ResultPath": "$.failure",
+                  "Next": "SaveFailed"
+                }
+              ]
+            },
+            "UpdateS3Tags": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${UpdateS3TagsLambdaArn}",
+                "Payload.$": "$.workflow"
+              },
+              "ResultSelector": {
+                "workflow.$": "$.Payload"
+              },
+              "ResultPath": "$",
+              "Next": "SaveCompleted",
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "States.TaskFailed"
+                  ],
+                  "IntervalSeconds": 2,
+                  "BackoffRate": 2.0,
+                  "MaxAttempts": 3
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "ResultPath": "$.failure",
+                  "Next": "SaveFailed"
+                }
+              ]
+            },
+            "SaveCompleted": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${SaveCompletedLambdaArn}",
+                "Payload.$": "$.workflow"
+              },
+              "ResultPath": "$.saveCompleted",
+              "Next": "Completed",
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "States.TaskFailed"
+                  ],
+                  "IntervalSeconds": 2,
+                  "BackoffRate": 2.0,
+                  "MaxAttempts": 2
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "ResultPath": "$.failure",
+                  "Next": "SaveFailed"
+                }
+              ]
+            },
+            "SaveFailed": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${SaveFailedLambdaArn}",
+                "Payload": {
+                  "Workflow.$": "$.workflow",
+                  "Error.$": "$.failure.Error",
+                  "Cause.$": "$.failure.Cause"
+                }
+              },
+              "ResultPath": "$.saveFailed",
+              "Next": "FailedState",
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "Next": "FailedState"
+                }
+              ]
+            },
+            "Skipped": {
+              "Type": "Succeed"
+            },
+            "Completed": {
+              "Type": "Succeed"
+            },
+            "FailedState": {
+              "Type": "Fail",
+              "Error": "ImageProcessingFailed",
+              "Cause": "Image processing failed and SaveFailed was attempted."
+            }
+          }
+        },
+        "DefinitionSubstitutions": {
+          "ValidateImageLambdaArn": {
+            "Fn::GetAtt": [
+              "ValidateImageFunction",
+              "Arn"
+            ]
+          },
+          "ProcessImageClaimLambdaArn": {
+            "Fn::GetAtt": [
+              "ProcessImageClaimFunction",
+              "Arn"
+            ]
+          },
+          "DetectLabelsLambdaArn": {
+            "Fn::GetAtt": [
+              "DetectLabelsFunction",
+              "Arn"
+            ]
+          },
+          "DetectFacesLambdaArn": {
+            "Fn::GetAtt": [
+              "DetectFacesFunction",
+              "Arn"
+            ]
+          },
+          "MergeResultsLambdaArn": {
+            "Fn::GetAtt": [
+              "MergeResultsFunction",
+              "Arn"
+            ]
+          },
+          "UpdateS3TagsLambdaArn": {
+            "Fn::GetAtt": [
+              "UpdateS3TagsFunction",
+              "Arn"
+            ]
+          },
+          "SaveCompletedLambdaArn": {
+            "Fn::GetAtt": [
+              "SaveCompletedFunction",
+              "Arn"
+            ]
+          },
+          "SaveFailedLambdaArn": {
+            "Fn::GetAtt": [
+              "SaveFailedFunction",
+              "Arn"
+            ]
+          }
+        },
+        "Policies": [
+          {
+            "LambdaInvokePolicy": {
+              "FunctionName": {
+                "Ref": "ValidateImageFunction"
+              }
+            }
+          },
+          {
+            "LambdaInvokePolicy": {
+              "FunctionName": {
+                "Ref": "ProcessImageClaimFunction"
+              }
+            }
+          },
+          {
+            "LambdaInvokePolicy": {
+              "FunctionName": {
+                "Ref": "DetectLabelsFunction"
+              }
+            }
+          },
+          {
+            "LambdaInvokePolicy": {
+              "FunctionName": {
+                "Ref": "DetectFacesFunction"
+              }
+            }
+          },
+          {
+            "LambdaInvokePolicy": {
+              "FunctionName": {
+                "Ref": "MergeResultsFunction"
+              }
+            }
+          },
+          {
+            "LambdaInvokePolicy": {
+              "FunctionName": {
+                "Ref": "UpdateS3TagsFunction"
+              }
+            }
+          },
+          {
+            "LambdaInvokePolicy": {
+              "FunctionName": {
+                "Ref": "SaveCompletedFunction"
+              }
+            }
+          },
+          {
+            "LambdaInvokePolicy": {
+              "FunctionName": {
+                "Ref": "SaveFailedFunction"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "InputBucket": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketName": {
+          "Ref": "InputBucketName"
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "StateMachineArn": {
+      "Value": {
+        "Ref": "ImageProcessingStateMachine"
+      }
+    },
+    "StartWorkflowLambdaArn": {
+      "Value": {
+        "Fn::GetAtt": [
+          "StartWorkflowFunction",
+          "Arn"
+        ]
+      }
+    }
+  }
+}

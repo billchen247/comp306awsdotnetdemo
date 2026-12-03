@@ -1,0 +1,274 @@
+{
+  "Comment": "Image processing state machine with parallel Rekognition and failure persistence",
+  "StartAt": "ValidateImage",
+  "States": {
+    "ValidateImage": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ValidateImageLambdaArn}",
+        "Payload.$": "$"
+      },
+      "ResultSelector": {
+        "workflow.$": "$.Payload"
+      },
+      "ResultPath": "$",
+      "Next": "SkipAfterValidation?",
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "SaveFailed"
+        }
+      ]
+    },
+    "SkipAfterValidation?": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.workflow.ShouldSkip",
+          "BooleanEquals": true,
+          "Next": "Skipped"
+        }
+      ],
+      "Default": "ProcessImageClaim"
+    },
+    "ProcessImageClaim": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${ProcessImageClaimLambdaArn}",
+        "Payload.$": "$.workflow"
+      },
+      "ResultSelector": {
+        "workflow.$": "$.Payload"
+      },
+      "ResultPath": "$",
+      "Next": "SkipAfterClaim?",
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "SaveFailed"
+        }
+      ]
+    },
+    "SkipAfterClaim?": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.workflow.ShouldSkip",
+          "BooleanEquals": true,
+          "Next": "Skipped"
+        }
+      ],
+      "Default": "AnalyzeInParallel"
+    },
+    "AnalyzeInParallel": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "DetectLabels",
+          "States": {
+            "DetectLabels": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${DetectLabelsLambdaArn}",
+                "Payload.$": "$.workflow"
+              },
+              "ResultSelector": {
+                "Context.$": "$.Payload.Context",
+                "Labels.$": "$.Payload.Labels",
+                "Faces.$": "$.Payload.Faces"
+              },
+              "End": true,
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "States.TaskFailed"
+                  ],
+                  "IntervalSeconds": 2,
+                  "BackoffRate": 2.0,
+                  "MaxAttempts": 3
+                }
+              ]
+            }
+          }
+        },
+        {
+          "StartAt": "DetectFaces",
+          "States": {
+            "DetectFaces": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${DetectFacesLambdaArn}",
+                "Payload.$": "$.workflow"
+              },
+              "ResultSelector": {
+                "Context.$": "$.Payload.Context",
+                "Labels.$": "$.Payload.Labels",
+                "Faces.$": "$.Payload.Faces"
+              },
+              "End": true,
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.AWSLambdaException",
+                    "Lambda.SdkClientException",
+                    "States.TaskFailed"
+                  ],
+                  "IntervalSeconds": 2,
+                  "BackoffRate": 2.0,
+                  "MaxAttempts": 3
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "ResultPath": "$.parallelOutput",
+      "Next": "MergeResults",
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "SaveFailed"
+        }
+      ]
+    },
+    "MergeResults": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${MergeResultsLambdaArn}",
+        "Payload.$": "$.parallelOutput"
+      },
+      "ResultSelector": {
+        "workflow.$": "$.Payload"
+      },
+      "ResultPath": "$",
+      "Next": "UpdateS3Tags",
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "SaveFailed"
+        }
+      ]
+    },
+    "UpdateS3Tags": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${UpdateS3TagsLambdaArn}",
+        "Payload.$": "$.workflow"
+      },
+      "ResultSelector": {
+        "workflow.$": "$.Payload"
+      },
+      "ResultPath": "$",
+      "Next": "SaveCompleted",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "States.TaskFailed"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 3
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "SaveFailed"
+        }
+      ]
+    },
+    "SaveCompleted": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${SaveCompletedLambdaArn}",
+        "Payload.$": "$.workflow"
+      },
+      "ResultPath": "$.saveCompleted",
+      "Next": "Completed",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "States.TaskFailed"
+          ],
+          "IntervalSeconds": 2,
+          "BackoffRate": 2.0,
+          "MaxAttempts": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "SaveFailed"
+        }
+      ]
+    },
+    "SaveFailed": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "${SaveFailedLambdaArn}",
+        "Payload": {
+          "Workflow.$": "$.workflow",
+          "Error.$": "$.failure.Error",
+          "Cause.$": "$.failure.Cause"
+        }
+      },
+      "ResultPath": "$.saveFailed",
+      "Next": "FailedState",
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "FailedState"
+        }
+      ]
+    },
+    "Skipped": {
+      "Type": "Succeed"
+    },
+    "Completed": {
+      "Type": "Succeed"
+    },
+    "FailedState": {
+      "Type": "Fail",
+      "Error": "ImageProcessingFailed",
+      "Cause": "Image processing failed and SaveFailed was attempted."
+    }
+  }
+}

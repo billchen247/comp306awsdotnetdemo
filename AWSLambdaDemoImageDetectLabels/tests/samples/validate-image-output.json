@@ -1,0 +1,10 @@
+{
+  "Bucket": "demo-input-bucket",
+  "ObjectKey": "uploads/my photo.jpg",
+  "ETag": "abc123",
+  "ObjectSize": 12345,
+  "ImageId": "example-sha256-lowercase-hex",
+  "ExecutionId": "execution-001",
+  "ProcessingOwner": "execution-001",
+  "ShouldSkip": false
+}
