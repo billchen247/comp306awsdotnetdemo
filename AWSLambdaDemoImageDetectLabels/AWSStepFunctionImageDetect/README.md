@@ -78,7 +78,6 @@ flowchart TD
 
 ## Environment variables
 
-- `AWS_REGION`
 - `INPUT_BUCKET_NAME`
 - `DYNAMODB_TABLE_NAME`
 - `STATE_MACHINE_ARN`

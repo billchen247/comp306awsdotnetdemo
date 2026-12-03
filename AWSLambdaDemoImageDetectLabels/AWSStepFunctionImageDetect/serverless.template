@@ -13,9 +13,6 @@
       ],
       "Environment": {
         "Variables": {
-          "AWS_REGION": {
-            "Ref": "AWS::Region"
-          },
           "INPUT_BUCKET_NAME": {
             "Ref": "InputBucketName"
           },
