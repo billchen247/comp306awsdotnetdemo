@@ -31,8 +31,8 @@ public sealed class ImageProcessingService(
                 && existing.Status == ProcessingStatuses.Completed
                 && string.Equals(existing.ETag, request.ETag, StringComparison.Ordinal))
             {
-                log($"Skipping duplicate completed event for imageId={imageId}");
-                return;
+                log($"found duplicate completed event for imageId={imageId}");
+                //return;
             }
 
             stage = "s3-get-content-type";
@@ -40,17 +40,15 @@ public sealed class ImageProcessingService(
             var contentType = await s3TaggingService.GetContentTypeAsync(request.Bucket, request.ObjectKey, cancellationToken);
             log($"[Trace] Content type resolved for key={request.ObjectKey}: {contentType}");
 
-            record = new ImageAnalysisRecord
-            {
-                ImageId = imageId,
-                Bucket = request.Bucket,
-                ObjectKey = request.ObjectKey,
-                FileName = S3ObjectKeyHelper.GetFileName(request.ObjectKey),
-                ContentType = contentType,
-                CreatedAt = existing?.CreatedAt ?? DateTime.UtcNow.ToString("O"),
-                ETag = request.ETag,
-                ObjectSize = request.ObjectSize
-            };
+            record = existing ?? new ImageAnalysisRecord { ImageId = imageId };
+            record.ImageId = imageId;
+            record.Bucket = request.Bucket;
+            record.ObjectKey = request.ObjectKey;
+            record.FileName = S3ObjectKeyHelper.GetFileName(request.ObjectKey);
+            record.ContentType = contentType;
+            record.CreatedAt = string.IsNullOrWhiteSpace(record.CreatedAt) ? DateTime.UtcNow.ToString("O") : record.CreatedAt;
+            record.ETag = request.ETag;
+            record.ObjectSize = request.ObjectSize;
 
             stage = "repository-upsert-processing";
             log($"[Trace] Writing processing status to repository for imageId={imageId}");
